@@ -21,12 +21,36 @@ backend/w3modmgr.exe            # 打开 http://127.0.0.1:8787/
 | 页签 | 能力 |
 | --- | --- |
 | 总览 | 自动扫描所有 Steam 库定位 `The Witcher 3`；校验目录；提示本体文件缺失等问题 |
-| Mods | 列出 `Mods\` 下所有 mod（文件数/大小/脚本/是否覆盖本体）；一键启用/停用；zip 备份 |
+| Mods | 每个 mod 一条记录：**id**（随机生成、不可修改）、**名称**（可改）、**备注**（可改）、**Nexus**（mod id / 已装版本 / 最新版本）、**状态**、**文件**（大小 / 脚本 / 覆盖本体）。操作：**更新、备份、回滚、停用/启用、详情** |
 | 体检 | 逐个对比 mod 覆盖脚本与本体 `content0\scripts`：列出本体有、mod 缺的**函数与类级变量**；检索本体（及其它 mod）是否调用了缺失函数，调用即标**致命**；检测多 mod 覆盖同一文件的冲突、是否已有 `mod0000_MergedFiles` |
 | 体检 → 修补 | 把本体缺失的函数/变量按类名定位插入 mod 覆盖文件；写前自动备份，可一键回滚；保留原文件编码（UTF-8 / UTF-16）与换行 |
 | 备份 | 备份列表、还原（可选覆盖）、删除 |
 | Nexus | API Key 配置、按关键词/链接/ID 查 mod、文件列表、下载并安装；本地压缩包（zip/7z/rar）安装 |
 | 日志 | 操作日志（最近 300 行） |
+
+### mod 数据模型与 Nexus 绑定
+
+每个 mod 在 `%APPDATA%\w3modmgr\registry.json` 里有一条记录，按游戏目录分组：
+
+| 字段 | 说明 |
+| --- | --- |
+| `id` | 随机生成（`m_` + 12 位十六进制），**分配后永不改变**，所有操作都按 id 走 |
+| `name` / `note` | 显示名称与备注，随时可改（只写注册表，不动磁盘） |
+| `dirName` | 磁盘目录名（不含 `off_` 前缀），启用/停用/重命名时自动同步 |
+| `nexus` | `modId` / `fileId` / 已装 `version` / `latestVersion` / 绑定方式 / 上次检查时间 |
+| `health` | 最近一次体检的结论缓存（fatal / warn / ok） |
+| `source` | `install`（本工具装的）/ `scan`（扫描发现的旧 mod） |
+
+绑定 Nexus ID 的四条路径：
+
+1. **安装时自动绑定**：从 Nexus 页「下载并安装」的 mod 自动写入 `modId` + 文件版本。
+2. **包内链接识别**：扫描 mod 目录里的小文本文件（README / ini / json 等）里的 nexus 链接。
+3. **名称匹配**：用目录名生成多组搜索词（原样、去 `mod` 前缀、驼峰拆词、词典分词）搜 Nexus，
+   规范化后名字完全相等且候选唯一，或强前缀匹配且无并列候选时才自动绑定。
+4. **手动绑定**：详情里填 Nexus 链接或 mod ID；自动识别给出候选列表时也可以一键采用。
+
+绑定后即可「检查更新」（比较已装版本与最新主文件版本），「更新」会先备份再下载替换目录内容，
+id / 名称 / 备注保持不变；出问题用「回滚」还原。
 
 ### 启用/停用怎么做的
 
@@ -55,6 +79,10 @@ w3modmgr/
 │  ├─ server.go        HTTP 路由 + 静态资源
 │  ├─ steam.go         Steam 库扫描、目录校验
 │  ├─ mods.go          mod 扫描、启用停用、备份还原
+│  ├─ registry.go      mod 注册表（id/名称/备注/nexus/体检缓存）与状态派生
+│  ├─ detect.go        Nexus ID 自动识别（包内链接 + 名称搜索匹配）
+│  ├─ update.go        检查更新、更新安装、手动绑定/解绑
+│  ├─ ops.go           详情、按 id 回滚、目录重命名
 │  ├─ wsparse.go       WitcherScript 解析（类/函数/变量块定位）
 │  ├─ analyze.go       过期覆盖检测、冲突与合并检测、调用点索引
 │  ├─ patch.go         自动修补与回滚
@@ -92,7 +120,11 @@ backend/w3modmgr.exe --open=false                                # 不自动开�
 调试可直接打 API：
 
 ```
-GET  /api/state            GET  /api/mods           POST /api/mods/toggle
+GET  /api/state            GET  /api/mods           GET  /api/mods/detail?id=
+POST /api/mods/meta        POST /api/mods/toggle    POST /api/mods/backup
+POST /api/mods/rollback    POST /api/mods/update    POST /api/mods/bind
+POST /api/mods/unbind      POST /api/mods/detect    POST /api/mods/check-updates
+POST /api/mods/rename-dir  POST /api/mods/forget
 GET  /api/analysis         POST /api/patch/plan     POST /api/patch/apply
 GET  /api/patch/backups    POST /api/patch/rollback GET  /api/backups
 POST /api/backups/restore  POST /api/install/local  POST /api/install/upload

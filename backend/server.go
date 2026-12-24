@@ -65,22 +65,43 @@ func (a *App) requireGame() error {
 	return nil
 }
 
+func (a *App) requireNexus() error {
+	if strings.TrimSpace(a.cfg.NexusAPIKey) == "" {
+		return fmt.Errorf("尚未配置 Nexus API Key（Nexus 页签里填）")
+	}
+	return nil
+}
+
 func (a *App) Routes() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("/api/state", a.handleState)
 	mux.HandleFunc("/api/game/scan", a.handleGameScan)
 	mux.HandleFunc("/api/game/select", a.handleGameSelect)
+
 	mux.HandleFunc("/api/mods", a.handleMods)
+	mux.HandleFunc("/api/mods/detail", a.handleModDetail)
+	mux.HandleFunc("/api/mods/meta", a.handleModMeta)
 	mux.HandleFunc("/api/mods/toggle", a.handleModToggle)
 	mux.HandleFunc("/api/mods/backup", a.handleModBackup)
+	mux.HandleFunc("/api/mods/rollback", a.handleModRollback)
+	mux.HandleFunc("/api/mods/update", a.handleModUpdate)
+	mux.HandleFunc("/api/mods/bind", a.handleModBind)
+	mux.HandleFunc("/api/mods/unbind", a.handleModUnbind)
+	mux.HandleFunc("/api/mods/detect", a.handleModDetect)
+	mux.HandleFunc("/api/mods/check-updates", a.handleModCheckUpdates)
+	mux.HandleFunc("/api/mods/rename-dir", a.handleModRenameDir)
+	mux.HandleFunc("/api/mods/forget", a.handleModForget)
+
 	mux.HandleFunc("/api/backups", a.handleBackups)
 	mux.HandleFunc("/api/backups/restore", a.handleBackupRestore)
 	mux.HandleFunc("/api/backups/delete", a.handleBackupDelete)
+
 	mux.HandleFunc("/api/analysis", a.handleAnalysis)
 	mux.HandleFunc("/api/patch/plan", a.handlePatchPlan)
 	mux.HandleFunc("/api/patch/apply", a.handlePatchApply)
 	mux.HandleFunc("/api/patch/backups", a.handlePatchBackups)
 	mux.HandleFunc("/api/patch/rollback", a.handlePatchRollback)
+
 	mux.HandleFunc("/api/nexus/config", a.handleNexusConfig)
 	mux.HandleFunc("/api/nexus/mod", a.handleNexusMod)
 	mux.HandleFunc("/api/nexus/files", a.handleNexusFiles)
@@ -118,15 +139,16 @@ func staticHandler() http.Handler {
 	})
 }
 
-// ---------- handlers ----------
+// ---------- 总览 ----------
 
 func (a *App) handleState(w http.ResponseWriter, r *http.Request) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	out := map[string]interface{}{
-		"version":         "1.0.0",
+		"version":         "1.1.0",
 		"gameDir":         a.cfg.GameDir,
 		"configPath":      configPath(),
+		"registryPath":    registryPath(),
 		"backupsDir":      backupsDir(),
 		"nexusConfigured": strings.TrimSpace(a.cfg.NexusAPIKey) != "",
 		"nexusDomain":     a.cfg.NexusDomain,
@@ -137,23 +159,34 @@ func (a *App) handleState(w http.ResponseWriter, r *http.Request) {
 		out["gameReason"] = reason
 		out["warnings"] = gameWarnings(a.cfg.GameDir)
 		if ok {
-			mods, err := scanMods(a.cfg.GameDir)
+			mods, err := buildModViews(a.cfg.GameDir)
 			if err != nil {
 				errJSON(w, 500, err)
 				return
 			}
-			enabled := 0
-			scripts := 0
+			enabled, scripts, updates, unbound, fatal := 0, 0, 0, 0, 0
 			for _, m := range mods {
-				if m.Enabled {
+				if m.Status.Enabled {
 					enabled++
 				}
 				scripts += len(m.Scripts)
+				if m.Status.Update == "available" {
+					updates++
+				}
+				if m.Status.Nexus == "unbound" {
+					unbound++
+				}
+				if m.Status.Health == "fatal" {
+					fatal++
+				}
 			}
 			out["mods"] = mods
 			out["modCount"] = len(mods)
 			out["enabledCount"] = enabled
 			out["scriptCount"] = scripts
+			out["updateCount"] = updates
+			out["unboundCount"] = unbound
+			out["fatalCount"] = fatal
 			out["mergedExists"] = isDir(filepath.Join(modsRoot(a.cfg.GameDir), "mod0000_MergedFiles"))
 		}
 	}
@@ -189,6 +222,8 @@ func (a *App) handleGameSelect(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, map[string]interface{}{"gameDir": body.Dir})
 }
 
+// ---------- Mods ----------
+
 func (a *App) handleMods(w http.ResponseWriter, r *http.Request) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
@@ -196,7 +231,7 @@ func (a *App) handleMods(w http.ResponseWriter, r *http.Request) {
 		errJSON(w, 400, err)
 		return
 	}
-	mods, err := scanMods(a.cfg.GameDir)
+	mods, err := buildModViews(a.cfg.GameDir)
 	if err != nil {
 		errJSON(w, 500, err)
 		return
@@ -204,9 +239,66 @@ func (a *App) handleMods(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, map[string]interface{}{"mods": mods})
 }
 
+func (a *App) handleModDetail(w http.ResponseWriter, r *http.Request) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if err := a.requireGame(); err != nil {
+		errJSON(w, 400, err)
+		return
+	}
+	id := r.URL.Query().Get("id")
+	if id == "" {
+		errJSON(w, 400, fmt.Errorf("缺少 id"))
+		return
+	}
+	d, err := modDetail(a.cfg.GameDir, id)
+	if err != nil {
+		errJSON(w, 400, err)
+		return
+	}
+	writeJSON(w, d)
+}
+
+func (a *App) handleModMeta(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		ID   string  `json:"id"`
+		Name *string `json:"name"`
+		Note *string `json:"note"`
+	}
+	if err := decodeBody(r, &body); err != nil {
+		errJSON(w, 400, err)
+		return
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if err := a.requireGame(); err != nil {
+		errJSON(w, 400, err)
+		return
+	}
+	err := withRecord(a.cfg.GameDir, body.ID, func(rec *ModRecord) error {
+		if body.Name != nil {
+			n := strings.TrimSpace(*body.Name)
+			if n == "" {
+				return fmt.Errorf("名称不能为空")
+			}
+			rec.Name = n
+		}
+		if body.Note != nil {
+			rec.Note = *body.Note
+		}
+		return nil
+	})
+	if err != nil {
+		errJSON(w, 400, err)
+		return
+	}
+	logf("修改 mod %s 的名称/备注", body.ID)
+	writeJSON(w, map[string]interface{}{"ok": true})
+}
+
 func (a *App) handleModToggle(w http.ResponseWriter, r *http.Request) {
 	var body struct {
-		Name   string `json:"name"`
+		ID     string `json:"id"`
 		Enable bool   `json:"enable"`
 	}
 	if err := decodeBody(r, &body); err != nil {
@@ -219,18 +311,32 @@ func (a *App) handleModToggle(w http.ResponseWriter, r *http.Request) {
 		errJSON(w, 400, err)
 		return
 	}
-	newName, err := setModEnabled(a.cfg.GameDir, body.Name, body.Enable)
+	rec, err := findRecord(a.cfg.GameDir, body.ID)
 	if err != nil {
 		errJSON(w, 400, err)
 		return
 	}
-	logf("%s %s -> %s", map[bool]string{true: "启用", false: "停用"}[body.Enable], body.Name, newName)
-	writeJSON(w, map[string]interface{}{"name": newName})
+	dir, err := resolveModDir(a.cfg.GameDir, rec.DirName)
+	if err != nil {
+		errJSON(w, 400, err)
+		return
+	}
+	newName, err := setModEnabled(a.cfg.GameDir, filepath.Base(dir), body.Enable)
+	if err != nil {
+		errJSON(w, 400, err)
+		return
+	}
+	_ = withRecord(a.cfg.GameDir, body.ID, func(r *ModRecord) error {
+		r.DirName = stripOff(newName)
+		return nil
+	})
+	logf("%s %s -> %s", map[bool]string{true: "启用", false: "停用"}[body.Enable], rec.Name, newName)
+	writeJSON(w, map[string]interface{}{"id": body.ID, "dirName": newName})
 }
 
 func (a *App) handleModBackup(w http.ResponseWriter, r *http.Request) {
 	var body struct {
-		Name string `json:"name"`
+		ID string `json:"id"`
 	}
 	if err := decodeBody(r, &body); err != nil {
 		errJSON(w, 400, err)
@@ -242,14 +348,237 @@ func (a *App) handleModBackup(w http.ResponseWriter, r *http.Request) {
 		errJSON(w, 400, err)
 		return
 	}
-	info, err := backupMod(a.cfg.GameDir, body.Name)
+	rec, err := findRecord(a.cfg.GameDir, body.ID)
+	if err != nil {
+		errJSON(w, 400, err)
+		return
+	}
+	dir, err := resolveModDir(a.cfg.GameDir, rec.DirName)
+	if err != nil {
+		errJSON(w, 400, err)
+		return
+	}
+	info, err := backupMod(a.cfg.GameDir, filepath.Base(dir))
 	if err != nil {
 		errJSON(w, 500, err)
 		return
 	}
-	logf("备份 %s -> %s", body.Name, info.File)
+	logf("备份 %s -> %s", rec.Name, info.File)
 	writeJSON(w, info)
 }
+
+func (a *App) handleModRollback(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		ID   string `json:"id"`
+		File string `json:"file"`
+	}
+	if err := decodeBody(r, &body); err != nil {
+		errJSON(w, 400, err)
+		return
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if err := a.requireGame(); err != nil {
+		errJSON(w, 400, err)
+		return
+	}
+	name, err := rollbackMod(a.cfg.GameDir, body.ID, body.File)
+	if err != nil {
+		errJSON(w, 400, err)
+		return
+	}
+	logf("回滚 %s -> %s", body.ID, name)
+	writeJSON(w, map[string]interface{}{"id": body.ID, "dirName": name})
+}
+
+func (a *App) handleModUpdate(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		ID     string `json:"id"`
+		FileID int    `json:"fileId"`
+	}
+	if err := decodeBody(r, &body); err != nil {
+		errJSON(w, 400, err)
+		return
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if err := a.requireGame(); err != nil {
+		errJSON(w, 400, err)
+		return
+	}
+	if err := a.requireNexus(); err != nil {
+		errJSON(w, 400, err)
+		return
+	}
+	res, err := updateMod(a.cfg.GameDir, a.cfg.NexusAPIKey, a.cfg.NexusDomain, body.ID, body.FileID)
+	if err != nil {
+		errJSON(w, 400, err)
+		return
+	}
+	logf("更新 %s: %s -> %s（备份 %s）", body.ID, res.OldVersion, res.NewVersion, res.Backup)
+	writeJSON(w, res)
+}
+
+func (a *App) handleModBind(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		ID     string `json:"id"`
+		Q      string `json:"q"`
+		FileID int    `json:"fileId"`
+	}
+	if err := decodeBody(r, &body); err != nil {
+		errJSON(w, 400, err)
+		return
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if err := a.requireGame(); err != nil {
+		errJSON(w, 400, err)
+		return
+	}
+	if err := a.requireNexus(); err != nil {
+		errJSON(w, 400, err)
+		return
+	}
+	res, err := bindNexus(a.cfg.GameDir, a.cfg.NexusAPIKey, a.cfg.NexusDomain, body.ID, body.Q, body.FileID)
+	if err != nil {
+		errJSON(w, 400, err)
+		return
+	}
+	logf("绑定 %s -> nexus %d", body.ID, res.ModID)
+	writeJSON(w, res)
+}
+
+func (a *App) handleModUnbind(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		ID string `json:"id"`
+	}
+	if err := decodeBody(r, &body); err != nil {
+		errJSON(w, 400, err)
+		return
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if err := a.requireGame(); err != nil {
+		errJSON(w, 400, err)
+		return
+	}
+	if err := unbindNexus(a.cfg.GameDir, body.ID); err != nil {
+		errJSON(w, 400, err)
+		return
+	}
+	writeJSON(w, map[string]interface{}{"ok": true})
+}
+
+func (a *App) handleModDetect(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		ID string `json:"id"`
+	}
+	_ = decodeBody(r, &body)
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if err := a.requireGame(); err != nil {
+		errJSON(w, 400, err)
+		return
+	}
+	if err := a.requireNexus(); err != nil {
+		errJSON(w, 400, err)
+		return
+	}
+	reg := loadRegistry()
+	g := reg.game(a.cfg.GameDir, false)
+	if g == nil {
+		errJSON(w, 400, fmt.Errorf("该游戏目录还没有任何 mod 记录"))
+		return
+	}
+	var results []DetectResult
+	for _, rec := range g.Mods {
+		if body.ID != "" && rec.ID != body.ID {
+			continue
+		}
+		if body.ID == "" && rec.Nexus != nil && rec.Nexus.ModID > 0 {
+			continue
+		}
+		res, err := detectOne(a.cfg.GameDir, a.cfg.NexusAPIKey, a.cfg.NexusDomain, rec.ID, rec)
+		if err != nil {
+			res = &DetectResult{ID: rec.ID, DirName: rec.DirName, Reason: err.Error()}
+		}
+		results = append(results, *res)
+	}
+	if results == nil {
+		results = []DetectResult{}
+	}
+	writeJSON(w, map[string]interface{}{"results": results})
+}
+
+func (a *App) handleModCheckUpdates(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		IDs []string `json:"ids"`
+	}
+	_ = decodeBody(r, &body)
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if err := a.requireGame(); err != nil {
+		errJSON(w, 400, err)
+		return
+	}
+	if err := a.requireNexus(); err != nil {
+		errJSON(w, 400, err)
+		return
+	}
+	res, err := checkUpdates(a.cfg.GameDir, a.cfg.NexusAPIKey, a.cfg.NexusDomain, body.IDs)
+	if err != nil {
+		errJSON(w, 400, err)
+		return
+	}
+	writeJSON(w, map[string]interface{}{"results": res})
+}
+
+func (a *App) handleModRenameDir(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		ID      string `json:"id"`
+		DirName string `json:"dirName"`
+	}
+	if err := decodeBody(r, &body); err != nil {
+		errJSON(w, 400, err)
+		return
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if err := a.requireGame(); err != nil {
+		errJSON(w, 400, err)
+		return
+	}
+	if err := renameModDir(a.cfg.GameDir, body.ID, body.DirName); err != nil {
+		errJSON(w, 400, err)
+		return
+	}
+	logf("重命名目录 %s -> %s", body.ID, body.DirName)
+	writeJSON(w, map[string]interface{}{"ok": true})
+}
+
+func (a *App) handleModForget(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		ID string `json:"id"`
+	}
+	if err := decodeBody(r, &body); err != nil {
+		errJSON(w, 400, err)
+		return
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if err := a.requireGame(); err != nil {
+		errJSON(w, 400, err)
+		return
+	}
+	if err := forgetRecord(a.cfg.GameDir, body.ID); err != nil {
+		errJSON(w, 400, err)
+		return
+	}
+	logf("移除记录 %s", body.ID)
+	writeJSON(w, map[string]interface{}{"ok": true})
+}
+
+// ---------- 备份 ----------
 
 func (a *App) handleBackups(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, map[string]interface{}{"backups": listBackups(), "dir": backupsDir()})
@@ -294,6 +623,8 @@ func (a *App) handleBackupDelete(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, map[string]interface{}{"ok": true})
 }
 
+// ---------- 体检 / 修补 ----------
+
 func (a *App) handleAnalysis(w http.ResponseWriter, r *http.Request) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
@@ -307,7 +638,27 @@ func (a *App) handleAnalysis(w http.ResponseWriter, r *http.Request) {
 		errJSON(w, 500, err)
 		return
 	}
+	// 把每个 mod 的最差严重度写回注册表，供 Mods 列表显示状态
+	sev := map[string]string{}
+	for _, o := range an.Overrides {
+		cur, ok := sev[o.Mod]
+		if !ok || rankSeverity(o.Severity) < rankSeverity(cur) {
+			sev[o.Mod] = o.Severity
+		}
+	}
+	_ = setHealth(a.cfg.GameDir, sev)
 	writeJSON(w, an)
+}
+
+func rankSeverity(s string) int {
+	switch s {
+	case "fatal":
+		return 0
+	case "warn":
+		return 1
+	default:
+		return 2
+	}
 }
 
 func (a *App) handlePatchPlan(w http.ResponseWriter, r *http.Request) {
@@ -429,8 +780,8 @@ func (a *App) handleNexusMod(w http.ResponseWriter, r *http.Request) {
 		errJSON(w, 400, err)
 		return
 	}
-	if strings.TrimSpace(a.cfg.NexusAPIKey) == "" {
-		errJSON(w, 400, fmt.Errorf("尚未配置 Nexus API Key"))
+	if err := a.requireNexus(); err != nil {
+		errJSON(w, 400, err)
 		return
 	}
 	mod, err := nexusModInfo(a.cfg.NexusAPIKey, a.cfg.NexusDomain, id)
@@ -447,8 +798,8 @@ func (a *App) handleNexusFiles(w http.ResponseWriter, r *http.Request) {
 		errJSON(w, 400, fmt.Errorf("modId 无效"))
 		return
 	}
-	if strings.TrimSpace(a.cfg.NexusAPIKey) == "" {
-		errJSON(w, 400, fmt.Errorf("尚未配置 Nexus API Key"))
+	if err := a.requireNexus(); err != nil {
+		errJSON(w, 400, err)
 		return
 	}
 	files, err := nexusFiles(a.cfg.NexusAPIKey, a.cfg.NexusDomain, id)
@@ -465,8 +816,8 @@ func (a *App) handleNexusSearch(w http.ResponseWriter, r *http.Request) {
 		errJSON(w, 400, fmt.Errorf("搜索词为空"))
 		return
 	}
-	if strings.TrimSpace(a.cfg.NexusAPIKey) == "" {
-		errJSON(w, 400, fmt.Errorf("尚未配置 Nexus API Key"))
+	if err := a.requireNexus(); err != nil {
+		errJSON(w, 400, err)
 		return
 	}
 	mods, err := nexusSearch(a.cfg.NexusAPIKey, a.cfg.NexusDomain, q)
@@ -487,8 +838,8 @@ func (a *App) handleNexusInstall(w http.ResponseWriter, r *http.Request) {
 		errJSON(w, 400, err)
 		return
 	}
-	if strings.TrimSpace(a.cfg.NexusAPIKey) == "" {
-		errJSON(w, 400, fmt.Errorf("尚未配置 Nexus API Key"))
+	if err := a.requireNexus(); err != nil {
+		errJSON(w, 400, err)
 		return
 	}
 	a.mu.Lock()
@@ -502,8 +853,28 @@ func (a *App) handleNexusInstall(w http.ResponseWriter, r *http.Request) {
 		errJSON(w, 400, err)
 		return
 	}
-	logf("安装 Nexus mod %d/%d -> %s", body.ModID, body.FileID, res.ModName)
-	writeJSON(w, res)
+	// 从 mod-mgr 装的 mod 自动绑定 nexus id
+	binding := &NexusBinding{ModID: body.ModID, FileID: body.FileID, BoundBy: "install", VersionSource: "install"}
+	if info, ierr := nexusModInfo(a.cfg.NexusAPIKey, a.cfg.NexusDomain, body.ModID); ierr == nil {
+		binding.NexusName = info.Name
+		binding.Author = info.Author
+		binding.URL = info.URL
+	}
+	if files, ferr := nexusFiles(a.cfg.NexusAPIKey, a.cfg.NexusDomain, body.ModID); ferr == nil {
+		for _, f := range files {
+			if f.FileID == body.FileID {
+				binding.Version = f.Version
+				binding.LatestVersion = f.Version
+				binding.LatestFileID = f.FileID
+				binding.LatestName = f.Name
+				break
+			}
+		}
+	}
+	binding.CheckedAt = time.Now()
+	id := registerInstalled(a.cfg.GameDir, res.ModName, binding, res.Name)
+	logf("安装 Nexus mod %d/%d -> %s（记录 %s）", body.ModID, body.FileID, res.ModName, id)
+	writeJSON(w, map[string]interface{}{"result": res, "id": id})
 }
 
 // ---------- 本地压缩包安装 ----------
@@ -532,8 +903,9 @@ func (a *App) handleInstallLocal(w http.ResponseWriter, r *http.Request) {
 		errJSON(w, 400, err)
 		return
 	}
-	logf("本地安装 %s -> %s", body.Path, res.ModName)
-	writeJSON(w, res)
+	id := registerInstalled(a.cfg.GameDir, res.ModName, nil, res.Name)
+	logf("本地安装 %s -> %s（记录 %s）", body.Path, res.ModName, id)
+	writeJSON(w, map[string]interface{}{"result": res, "id": id})
 }
 
 func (a *App) handleInstallUpload(w http.ResponseWriter, r *http.Request) {
@@ -579,8 +951,9 @@ func (a *App) handleInstallUpload(w http.ResponseWriter, r *http.Request) {
 		errJSON(w, 400, err)
 		return
 	}
-	logf("上传安装 %s -> %s", header.Filename, res.ModName)
-	writeJSON(w, res)
+	id := registerInstalled(a.cfg.GameDir, res.ModName, nil, res.Name)
+	logf("上传安装 %s -> %s（记录 %s）", header.Filename, res.ModName, id)
+	writeJSON(w, map[string]interface{}{"result": res, "id": id})
 }
 
 func (a *App) handleLog(w http.ResponseWriter, r *http.Request) {

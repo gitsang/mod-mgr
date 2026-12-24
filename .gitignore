@@ -6,6 +6,7 @@ node_modules/
 # w3modmgr.exe 由 build.sh / build.bat 生成
 backend/w3modmgr.exe
 *.exe
+*.exe~
 *.dll
 
 # Rust / Tauri

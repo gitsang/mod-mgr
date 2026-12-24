@@ -19,6 +19,7 @@
   let installing = '';
   let force = false;
   let lastInstall = null;
+  let lastId = '';
 
   // 本地压缩包安装
   let localPath = '';
@@ -96,9 +97,10 @@
     installing = String(f.fileId);
     try {
       const res = await api.nexusInstall(mod.id, f.fileId, force);
-      lastInstall = res;
+      lastInstall = res.result;
+      lastId = res.id;
       dispatch('notify', {
-        message: `已安装 → Mods\\${res.modName}（${res.files} 个文件）`,
+        message: `已安装并自动绑定 Nexus → Mods\\${res.result.modName}（${res.result.files} 个文件）`,
         kind: 'ok'
       });
       dispatch('refresh');
@@ -113,17 +115,13 @@
     if (!localPath.trim()) return;
     installingLocal = true;
     try {
-      const res = await fetch('/api/install/local', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ path: localPath.trim(), force })
-      }).then(async (r) => {
-        const d = await r.json().catch(() => ({}));
-        if (!r.ok) throw new Error(d.error || '安装失败');
-        return d;
+      const res = await api.installLocal(localPath.trim(), force);
+      lastInstall = res.result;
+      lastId = res.id;
+      dispatch('notify', {
+        message: `已安装 → Mods\\${res.result.modName}（可在 Mods 页手动绑定 Nexus）`,
+        kind: 'ok'
       });
-      lastInstall = res;
-      dispatch('notify', { message: `已安装 → Mods\\${res.modName}`, kind: 'ok' });
       dispatch('refresh');
     } catch (e) {
       dispatch('notify', { message: e.message, kind: 'error' });
@@ -146,8 +144,12 @@
           return d;
         }
       );
-      lastInstall = res;
-      dispatch('notify', { message: `已安装 → Mods\\${res.modName}`, kind: 'ok' });
+      lastInstall = res.result;
+      lastId = res.id;
+      dispatch('notify', {
+        message: `已安装 → Mods\\${res.result.modName}（可在 Mods 页手动绑定 Nexus）`,
+        kind: 'ok'
+      });
       dispatch('refresh');
     } catch (e) {
       dispatch('notify', { message: e.message, kind: 'error' });
@@ -268,6 +270,7 @@
     <div class="result">
       <span class="badge ok">已安装</span>
       <span class="mono">{lastInstall.path}</span>（{lastInstall.files} 个文件）
+      {#if lastId}<span class="muted mono"> · 记录 {lastId}</span>{/if}
       {#if lastInstall.warnings && lastInstall.warnings.length}
         <ul>
           {#each lastInstall.warnings as w}<li class="muted">{w}</li>{/each}

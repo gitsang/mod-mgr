@@ -14,23 +14,41 @@ async function req(path, opts = {}) {
 }
 
 const post = (path, body) =>
-  req(path, { method: 'POST', body: JSON.stringify(body) });
+  req(path, { method: 'POST', body: JSON.stringify(body ?? {}) });
 
 export const api = {
   state: () => req('/api/state'),
   scan: () => req('/api/game/scan'),
   select: (dir) => post('/api/game/select', { dir }),
+
+  // ---- mod（全部按 id 操作）----
   mods: () => req('/api/mods'),
-  toggle: (name, enable) => post('/api/mods/toggle', { name, enable }),
-  backup: (name) => post('/api/mods/backup', { name }),
+  modDetail: (id) => req('/api/mods/detail?id=' + encodeURIComponent(id)),
+  saveMeta: (id, name, note) => post('/api/mods/meta', { id, name, note }),
+  toggle: (id, enable) => post('/api/mods/toggle', { id, enable }),
+  backup: (id) => post('/api/mods/backup', { id }),
+  rollback: (id, file) => post('/api/mods/rollback', { id, file: file || '' }),
+  update: (id, fileId) => post('/api/mods/update', { id, fileId: fileId || 0 }),
+  bind: (id, q, fileId) => post('/api/mods/bind', { id, q, fileId: fileId || 0 }),
+  unbind: (id) => post('/api/mods/unbind', { id }),
+  detect: (id) => post('/api/mods/detect', { id: id || '' }),
+  checkUpdates: (ids) => post('/api/mods/check-updates', { ids: ids || [] }),
+  renameDir: (id, dirName) => post('/api/mods/rename-dir', { id, dirName }),
+  forget: (id) => post('/api/mods/forget', { id }),
+
+  // ---- 备份 ----
   backups: () => req('/api/backups'),
   restore: (file, force) => post('/api/backups/restore', { file, force }),
   delBackup: (file) => post('/api/backups/delete', { file }),
+
+  // ---- 体检 / 修补（按目录名，因为体检报告里就是目录名）----
   analysis: (force) => req('/api/analysis' + (force ? '?force=1' : '')),
   patchPlan: (mod, rel) => post('/api/patch/plan', { mod, rel }),
   patchApply: (mod, rel, names) => post('/api/patch/apply', { mod, rel, names }),
   patchBackups: () => req('/api/patch/backups'),
   patchRollback: (id) => post('/api/patch/rollback', { id }),
+
+  // ---- Nexus ----
   nexusConfig: () => req('/api/nexus/config'),
   saveNexus: (apiKey, domain) => post('/api/nexus/config', { apiKey, domain }),
   nexusMod: (q) => req('/api/nexus/mod?q=' + encodeURIComponent(q)),
@@ -38,6 +56,8 @@ export const api = {
   nexusSearch: (q) => req('/api/nexus/search?q=' + encodeURIComponent(q)),
   nexusInstall: (modId, fileId, force) =>
     post('/api/nexus/install', { modId, fileId, force }),
+  installLocal: (path, force) => post('/api/install/local', { path, force }),
+
   log: () => req('/api/log')
 };
 

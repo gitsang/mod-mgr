@@ -55,5 +55,8 @@ func installFromArchive(gameDir, archive string, force bool) (*InstallResult, er
 	if err := copyTree(root, target); err != nil {
 		return nil, err
 	}
-	return &InstallResult{ModName: name, Path: target, Files: countFiles(target), Warnings: warnings}, nil
+	return &InstallResult{
+		ModName: name, Name: filepath.Base(root), Path: target,
+		Files: countFiles(target), Warnings: warnings,
+	}, nil
 }

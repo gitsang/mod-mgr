@@ -38,7 +38,8 @@ type NexusFile struct {
 }
 
 type InstallResult struct {
-	ModName  string   `json:"modName"`
+	ModName  string   `json:"modName"` // 磁盘目录名（带 mod 前缀）
+	Name     string   `json:"name"`    // 压缩包里的原始目录名，用作显示名
 	Path     string   `json:"path"`
 	Files    int      `json:"files"`
 	Warnings []string `json:"warnings"`
@@ -168,43 +169,37 @@ func nexusFiles(apiKey, domain string, modID int) ([]NexusFile, error) {
 	return out, nil
 }
 
-// nexusSearch 使用 GraphQL v2 搜索（best-effort，失败时前端会退化为浏览器搜索）。
+// nexusSearch 使用 GraphQL v2 搜索。
+// 注意：Nexus 已把 mods 的参数从 gameId/search 改成 filter(ModsFilter)，
+// 这里按当前 schema 组装：gameDomainName 精确匹配 + name 通配匹配。
 func nexusSearch(apiKey, domain, query string) ([]NexusMod, error) {
-	gid, err := nexusGameID(apiKey, domain)
-	if err != nil {
-		return nil, err
-	}
-	gql := `query Search($gameId: Int!, $search: String!, $count: Int!) {
-  mods(gameId: $gameId, search: $search, first: $count) {
-    nodes { id name summary version downloads author { name } }
+	gql := `query Search($filter: ModsFilter, $count: Int!) {
+  mods(filter: $filter, count: $count) {
+    totalCount
+    nodes { modId name summary version downloads author }
   }
 }`
-	payload := map[string]interface{}{
-		"query": gql,
-		"variables": map[string]interface{}{
-			"gameId": gid, "search": query, "count": 20,
-		},
+	build := func(field string) map[string]interface{} {
+		return map[string]interface{}{
+			"filter": map[string]interface{}{
+				"gameDomainName": []map[string]string{{"value": domain}},
+				field:            []map[string]string{{"value": query, "op": "WILDCARD"}},
+			},
+			"count": 20,
+		}
 	}
-	pb, _ := json.Marshal(payload)
-	b, st, err := nexusDo(apiKey, "POST", nexusBase+"/v2/graphql", strings.NewReader(string(pb)))
-	if err != nil {
-		return nil, err
-	}
-	if st != 200 {
-		return nil, nexusErr(st, b)
-	}
-	var raw struct {
+
+	type rawResp struct {
 		Data struct {
 			Mods struct {
-				Nodes []struct {
-					ID        int    `json:"id"`
+				TotalCount int `json:"totalCount"`
+				Nodes      []struct {
+					ModID     int    `json:"modId"`
 					Name      string `json:"name"`
 					Summary   string `json:"summary"`
 					Version   string `json:"version"`
 					Downloads int    `json:"downloads"`
-					Author    struct {
-						Name string `json:"name"`
-					} `json:"author"`
+					Author    string `json:"author"`
 				} `json:"nodes"`
 			} `json:"mods"`
 		} `json:"data"`
@@ -212,21 +207,47 @@ func nexusSearch(apiKey, domain, query string) ([]NexusMod, error) {
 			Message string `json:"message"`
 		} `json:"errors"`
 	}
-	if err := json.Unmarshal(b, &raw); err != nil {
+
+	do := func(field string) ([]NexusMod, error) {
+		pb, _ := json.Marshal(map[string]interface{}{"query": gql, "variables": build(field)})
+		b, st, err := nexusDo(apiKey, "POST", nexusBase+"/v2/graphql", strings.NewReader(string(pb)))
+		if err != nil {
+			return nil, err
+		}
+		if st != 200 {
+			return nil, nexusErr(st, b)
+		}
+		var raw rawResp
+		if err := json.Unmarshal(b, &raw); err != nil {
+			return nil, err
+		}
+		if len(raw.Errors) > 0 {
+			return nil, fmt.Errorf("Nexus 搜索失败：%s", raw.Errors[0].Message)
+		}
+		out := make([]NexusMod, 0, len(raw.Data.Mods.Nodes))
+		for _, n := range raw.Data.Mods.Nodes {
+			out = append(out, NexusMod{
+				ID: n.ModID, Name: n.Name, Summary: n.Summary, Version: n.Version,
+				Author: n.Author, Downloads: n.Downloads,
+				URL: fmt.Sprintf("https://www.nexusmods.com/%s/mods/%d", domain, n.ModID),
+			})
+		}
+		return out, nil
+	}
+
+	// 先按名字通配搜，搜不到再退到词干搜索
+	res, err := do("name")
+	if err == nil && len(res) > 0 {
+		return res, nil
+	}
+	res2, err2 := do("nameStemmed")
+	if err2 == nil && len(res2) > 0 {
+		return res2, nil
+	}
+	if err != nil {
 		return nil, err
 	}
-	if len(raw.Errors) > 0 {
-		return nil, fmt.Errorf("Nexus 搜索失败：%s", raw.Errors[0].Message)
-	}
-	out := make([]NexusMod, 0, len(raw.Data.Mods.Nodes))
-	for _, n := range raw.Data.Mods.Nodes {
-		out = append(out, NexusMod{
-			ID: n.ID, Name: n.Name, Summary: n.Summary, Version: n.Version,
-			Author: n.Author.Name, Downloads: n.Downloads,
-			URL: fmt.Sprintf("https://www.nexusmods.com/%s/mods/%d", domain, n.ID),
-		})
-	}
-	return out, nil
+	return res, nil
 }
 
 func nexusDownloadLink(apiKey, domain string, modID, fileID int) (string, error) {
@@ -377,23 +398,9 @@ func nexusDownloadInstall(gameDir, apiKey, domain string, modID, fileID int, for
 	defer os.RemoveAll(work)
 
 	archive := filepath.Join(work, "download.archive")
-	resp, err := http.Get(link)
-	if err != nil {
+	if err := downloadFile(link, archive); err != nil {
 		return nil, err
 	}
-	defer resp.Body.Close()
-	if resp.StatusCode != 200 {
-		return nil, fmt.Errorf("下载失败：HTTP %d", resp.StatusCode)
-	}
-	f, err := os.Create(archive)
-	if err != nil {
-		return nil, err
-	}
-	if _, err := io.Copy(f, resp.Body); err != nil {
-		f.Close()
-		return nil, err
-	}
-	f.Close()
 
 	return installFromArchive(gameDir, archive, force)
 }

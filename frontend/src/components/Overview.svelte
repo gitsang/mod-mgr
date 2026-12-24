@@ -98,6 +98,18 @@
       <div class="label">脚本文件 (.ws)</div>
     </div>
     <div class="card">
+      <div class="num" style="color:var(--fatal)">{state.fatalCount ?? 0}</div>
+      <div class="label">脚本致命</div>
+    </div>
+    <div class="card">
+      <div class="num" style="color:var(--accent)">{state.updateCount ?? 0}</div>
+      <div class="label">可更新</div>
+    </div>
+    <div class="card">
+      <div class="num" style="color:var(--warn)">{state.unboundCount ?? 0}</div>
+      <div class="label">未绑定 Nexus</div>
+    </div>
+    <div class="card">
       <div class="num">{state.mergedExists ? '有' : '无'}</div>
       <div class="label">脚本合并目录</div>
     </div>
@@ -149,13 +161,15 @@
     <table>
       <tbody>
         <tr><th style="width:140px">配置文件</th><td class="mono">{state.configPath}</td></tr>
+        <tr><th>mod 注册表</th><td class="mono">{state.registryPath}</td></tr>
         <tr><th>备份目录</th><td class="mono">{state.backupsDir}</td></tr>
         <tr><th>Nexus</th><td>{state.nexusConfigured ? '已配置 API Key' : '未配置（Nexus 页签里填）'}</td></tr>
       </tbody>
     </table>
     <p class="muted" style="margin-bottom:0">
       启用/停用用「改名法」实现：游戏只加载 <code>Mods\</code> 下以 <code>mod</code> 开头的目录，停用时改成
-      <code>off_</code> 前缀，随时可逆。
+      <code>off_</code> 前缀，随时可逆。每个 mod 的 id / 名称 / 备注 / Nexus 绑定都记在注册表里，
+      改目录名或停用都不会丢。
     </p>
   </div>
 {/if}

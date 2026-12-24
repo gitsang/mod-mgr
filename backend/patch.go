@@ -14,10 +14,10 @@ import (
 type PatchItem struct {
 	Kind   string `json:"kind"` // func | var
 	Name   string `json:"name"`
-	Class  string `json:"class"`  // 本体中所属类
-	Line   int    `json:"line"`   // 本体中的行号
+	Class  string `json:"class"` // 本体中所属类
+	Line   int    `json:"line"`  // 本体中的行号
 	Sig    string `json:"sig"`
-	OK     bool   `json:"ok"`     // mod 文件里能否定位到同名类
+	OK     bool   `json:"ok"` // mod 文件里能否定位到同名类
 	Note   string `json:"note"`
 	Target string `json:"target"` // mod 文件中的目标类
 }
