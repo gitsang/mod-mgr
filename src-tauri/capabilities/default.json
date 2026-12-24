@@ -1,6 +1,19 @@
 {
   "identifier": "default",
-  "description": "允许窗口与 sidecar 启动（脚手架，未验证）",
+  "description": "允许窗口与 Go sidecar 启动",
   "windows": ["main"],
-  "permissions": ["core:default", "shell:default"]
+  "permissions": [
+    "core:default",
+    "shell:default",
+    {
+      "identifier": "shell:allow-execute",
+      "allow": [
+        {
+          "name": "binaries/w3modmgr-server",
+          "sidecar": true,
+          "args": true
+        }
+      ]
+    }
+  ]
 }

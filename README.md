@@ -6,15 +6,21 @@ Go 后端（零依赖，标准库）+ Svelte/Vite 前端 + Tauri 外壳（脚手
 ## 快速开始
 
 ```bash
-# 直接运行（后端已内嵌前端产物）
+# 方式一：Web 版（后端已内嵌前端产物）
 backend/w3modmgr.exe            # 打开 http://127.0.0.1:8787/
 
-# 重新构建
+# 方式二：桌面版（Tauri 外壳，自动拉起 Go sidecar 并开窗口）
+src-tauri/target/release/w3modmgr.exe
+
+# 重新构建（前端 → 后端 → sidecar → 桌面外壳）
 ./build.sh        # 或 Windows 下 build.bat
 ```
 
 首次启动后可以在「总览」页扫描 Steam 库并选择游戏目录（也可以 `--game <路径>` 指定）。
 配置、备份、补丁记录都放在 `%APPDATA%\w3modmgr\`。
+
+桌面外壳的行为：启动时找 `w3modmgr-server`（Go 服务）→ 端口优先 8787，被占用就自动换空闲端口 →
+等服务就绪后把窗口导航过去并显示；关窗口时一并结束 sidecar。
 
 ## 功能
 
@@ -91,17 +97,34 @@ w3modmgr/
 │  ├─ textfile.go      编码/换行保留
 │  └─ web/             前端构建产物（embed）
 ├─ frontend/           Svelte 4 + Vite 5
-├─ src-tauri/          Tauri v2 外壳（脚手架，见下）
+├─ src-tauri/          Tauri v2 外壳
+│  ├─ src/main.rs      拉起 Go sidecar → 等就绪 → 导航并显示窗口 → 退出时回收
+│  ├─ tauri.conf.json  窗口声明（先隐藏）、externalBin、图标
+│  ├─ capabilities/    权限（含 sidecar 执行许可）
+│  ├─ icons/           应用图标
+│  └─ binaries/        w3modmgr-server-<triple>.exe（构建时生成，不入库）
 ├─ build.sh / build.bat / run.bat
 ```
 
+## 构建环境
+
+- Go 1.16+（`go.mod` 在 `backend/`，命令要在该目录执行）
+- Node 18+（前端）
+- 桌面版另需：Rust（stable，`x86_64-pc-windows-msvc`）+ Visual Studio 2022 的
+  「使用 C++ 的桌面开发」工作负载 + Windows 10/11 SDK。
+- 国内网络建议给 cargo 配镜像（`~/.cargo/config.toml` 用 `sparse+https://rsproxy.cn/index/`），
+  否则首次拉 400 个 crate 会非常慢。
+
 ## 已知限制
 
-- **Tauri 外壳尚未验证编译**：本机没有 Rust/cargo。`src-tauri/` 是按 v2 写的脚手架
-  （sidecar 启动 Go 服务 + 窗口指向 `127.0.0.1:8787`）。装好 Rust 与 MSVC 后可执行
-  `cargo tauri build`（需先把 `backend/w3modmgr.exe` 复制为
-  `src-tauri/binaries/w3modmgr-x86_64-pc-windows-msvc.exe`，`build.sh` 会自动做）。
-  在此之前，直接跑 `backend/w3modmgr.exe` 用浏览器界面功能完全一致。
+- **桌面外壳的窗口创建尚未在真实桌面会话里验证**：`cargo build` 已通过（400 个 crate），
+  sidecar 拉起、端口自避让、退出回收都已验证；但在本机由自动化会话启动时，WebView2 建窗会失败
+  （`HRESULT(0x80070578) 无效的窗口句柄`）或挂住 —— 同一台机器上其它应用的 WebView2 正常，
+  判断是启动会话/桌面的限制而非代码问题。请手动双击
+  `src-tauri\target\release\w3modmgr.exe` 确认；若窗口正常，忽略本条。
+  在此之前直接跑 `backend/w3modmgr.exe` 用浏览器界面，功能完全一致。
+- **sidecar 名字不能与外壳 exe 同名**：tauri-plugin-shell 的 `sidecar()` 按「当前 exe 同目录」
+  解析，名字与外壳（`w3modmgr.exe`）相同会导致外壳反复启动自己。已改名为 `w3modmgr-server`。
 - **Nexus 直接下载需要会员**：API 拿下载直链是会员功能。非会员可用「浏览器打开」手动下载，
   再用「本地压缩包安装」。
 - **自动修补是实验性**：它只做「把本体缺失的函数/变量块插进 mod 文件的对应类」。
