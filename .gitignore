@@ -1,0 +1,33 @@
+# ---- 依赖 ----
+frontend/node_modules/
+node_modules/
+
+# ---- 构建产物 ----
+# w3modmgr.exe 由 build.sh / build.bat 生成
+backend/w3modmgr.exe
+*.exe
+*.dll
+
+# Rust / Tauri
+src-tauri/target/
+src-tauri/gen/
+
+# 前端 dev 中间产物
+frontend/dist/
+frontend/.vite/
+.vite/
+
+# ---- 本地/运行时 ----
+*.log
+.DS_Store
+Thumbs.db
+.env
+.env.*
+
+# ---- 编辑器 ----
+.vscode/
+.idea/
+*.swp
+
+# 注意：backend/web/ 不忽略 —— 它是 go:embed 的前端产物，
+# 缺失会导致 backend 无法编译。体积很小（~80KB），随源码一起跟踪。

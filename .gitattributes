@@ -1,0 +1,16 @@
+# 默认：Git 自行判断，仓库内统一存 LF
+* text=auto eol=lf
+
+# Windows 批处理必须是 CRLF，否则 cmd 会解析失败
+*.bat text eol=crlf
+*.cmd text eol=crlf
+
+# shell 脚本必须 LF
+*.sh text eol=lf
+
+# 前端产物与压缩资源按二进制处理
+*.png binary
+*.jpg binary
+*.ico binary
+*.exe binary
+*.dll binary

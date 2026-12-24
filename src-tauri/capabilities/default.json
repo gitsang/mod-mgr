@@ -1,0 +1,6 @@
+{
+  "identifier": "default",
+  "description": "允许窗口与 sidecar 启动（脚手架，未验证）",
+  "windows": ["main"],
+  "permissions": ["core:default", "shell:default"]
+}
