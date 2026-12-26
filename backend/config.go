@@ -12,6 +12,8 @@ type Config struct {
 	NexusAPIKey string `json:"nexusApiKey"`
 	NexusDomain string `json:"nexusDomain"`
 	Port        int    `json:"port"`
+	// NxmPrevCommand 记录注册 nxm:// 之前是谁在处理（通常是 Vortex），取消注册时还原。
+	NxmPrevCommand string `json:"nxmPrevCommand,omitempty"`
 }
 
 func configDir() string {

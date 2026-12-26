@@ -58,6 +58,12 @@ export const api = {
     post('/api/nexus/install', { modId, fileId, force }),
   installLocal: (path, force) => post('/api/install/local', { path, force }),
 
+  // ---- nxm:// 协议（Mod Manager Download，免费账号也能下）----
+  nxmLast: () => req('/api/nxm/last'),
+  nxmHandler: () => req('/api/nxm/handler'),
+  nxmRegister: () => post('/api/nxm/register'),
+  nxmUnregister: () => post('/api/nxm/unregister'),
+
   log: () => req('/api/log')
 };
 

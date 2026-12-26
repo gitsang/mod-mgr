@@ -147,6 +147,20 @@ type UpdateResult struct {
 
 // updateMod 备份 → 下载新版本 → 原地替换目录内容（保留 id / 名称 / 备注）。
 func updateMod(gameDir, apiKey, domain, id string, fileID int) (*UpdateResult, error) {
+	return updateModCore(gameDir, apiKey, domain, id, fileID, func(modID, fid int) (string, error) {
+		return nexusDownloadLink(apiKey, domain, modID, fid)
+	})
+}
+
+// updateModSigned 用 nxm 链接的 key/expires 换直链来更新（非会员可用）。
+func updateModSigned(gameDir, apiKey, domain, id string, fileID int, link *NxmLink) (*UpdateResult, error) {
+	return updateModCore(gameDir, apiKey, domain, id, fileID, func(modID, fid int) (string, error) {
+		return nexusDownloadLinkSigned(apiKey, domain, modID, fid, link.Key, link.Expires)
+	})
+}
+
+func updateModCore(gameDir, apiKey, domain, id string, fileID int,
+	resolve func(modID, fileID int) (string, error)) (*UpdateResult, error) {
 	rec, err := findRecord(gameDir, id)
 	if err != nil {
 		return nil, err
@@ -191,7 +205,7 @@ func updateMod(gameDir, apiKey, domain, id string, fileID int) (*UpdateResult, e
 	}
 
 	// 2) 下载并解压
-	link, err := nexusDownloadLink(apiKey, domain, rec.Nexus.ModID, fileID)
+	link, err := resolve(rec.Nexus.ModID, fileID)
 	if err != nil {
 		return nil, err
 	}

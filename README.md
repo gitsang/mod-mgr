@@ -31,8 +31,25 @@ src-tauri/target/release/w3modmgr.exe
 | 体检 | 逐个对比 mod 覆盖脚本与本体 `content0\scripts`：列出本体有、mod 缺的**函数与类级变量**；检索本体（及其它 mod）是否调用了缺失函数，调用即标**致命**；检测多 mod 覆盖同一文件的冲突、是否已有 `mod0000_MergedFiles` |
 | 体检 → 修补 | 把本体缺失的函数/变量按类名定位插入 mod 覆盖文件；写前自动备份，可一键回滚；保留原文件编码（UTF-8 / UTF-16）与换行 |
 | 备份 | 备份列表、还原（可选覆盖）、删除 |
-| Nexus | API Key 配置、按关键词/链接/ID 查 mod、文件列表、下载并安装；本地压缩包（zip/7z/rar）安装 |
+| Nexus | API Key 配置、按关键词/链接/ID 查 mod、文件列表、下载并安装；本地压缩包（zip/7z/rar）安装；**nxm:// 协议**（免费账号下载） |
 | 日志 | 操作日志（最近 300 行） |
+
+### 没有 Nexus 会员怎么下载：nxm:// 协议
+
+API 的 `download_link.json` 对非会员返回 403（"this is for premium users only"），所以「下载并安装」
+需要会员。非会员走 **nxm:// 协议**，这也是 Vortex / MO2 用的通道：
+
+1. 在 Nexus 页 → **nxm:// 协议** 面板点「注册 nxm:// 协议」（只写 `HKCU\Software\Classes\nxm`，不需要管理员）。
+2. 打开 mod 的 Files 标签，点 **Mod Manager Download**（浏览器若询问用哪个程序打开，选 w3modmgr）。
+3. 浏览器把 `nxm://witcher3/mods/<id>/files/<fid>?key=…&expires=…` 交给 w3modmgr：
+   - 有实例在跑 → 直接转交（`%APPDATA%\w3modmgr\runtime.json` 记着端口）；
+   - 没有 → 自己起一个服务处理。
+4. 用链接里的 `key` + `expires` 调同一个 `download_link.json` 拿到 CDN 直链 → 下载 → 安装 → 自动绑定 Nexus ID。
+   已装过同一个 mod 时走「更新」（保留 id / 名称 / 备注，旧版本自动备份）。
+5. 界面每 3 秒轮询最近一次 nxm 事件并弹提示；取消注册会还原之前的处理器（比如 Vortex）。
+
+限制：每个文件需要你手动点一次（Nexus 就是要这一下）；作者关掉 Mod Manager Download 的文件仍需手动下载。
+Collections 链接暂不支持。
 
 ### mod 数据模型与 Nexus 绑定
 
@@ -93,6 +110,8 @@ w3modmgr/
 │  ├─ analyze.go       过期覆盖检测、冲突与合并检测、调用点索引
 │  ├─ patch.go         自动修补与回滚
 │  ├─ nexus.go         Nexus API、下载、解压
+│  ├─ nxm.go           nxm:// 链接解析、签名直链、协议注册、实例转发
+│  ├─ nxmapi.go        nxm 相关 HTTP 接口
 │  ├─ install.go       压缩包 → Mods\ 安装
 │  ├─ textfile.go      编码/换行保留
 │  └─ web/             前端构建产物（embed）
@@ -125,8 +144,10 @@ w3modmgr/
   在此之前直接跑 `backend/w3modmgr.exe` 用浏览器界面，功能完全一致。
 - **sidecar 名字不能与外壳 exe 同名**：tauri-plugin-shell 的 `sidecar()` 按「当前 exe 同目录」
   解析，名字与外壳（`w3modmgr.exe`）相同会导致外壳反复启动自己。已改名为 `w3modmgr-server`。
-- **Nexus 直接下载需要会员**：API 拿下载直链是会员功能。非会员可用「浏览器打开」手动下载，
-  再用「本地压缩包安装」。
+- **Nexus 直接下载需要会员**：API 拿下载直链是会员功能。非会员走 **nxm:// 协议**（见上文），
+  或用「浏览器打开」手动下载再用「本地压缩包安装」。nxm 路径每个文件仍需手动点一次。
+- **nxm:// 协议注册只支持 Windows**，且注册的是 Go 服务 exe（`w3modmgr.exe` / `w3modmgr-server.exe`）——
+  浏览器拉起它时，有实例就转交，没有就自己起一个服务处理。
 - **自动修补是实验性**：它只做「把本体缺失的函数/变量块插进 mod 文件的对应类」。
   如果 mod 与本体的差异不只是「缺函数」（比如改了函数体、删了本体逻辑），仍需用
   Remastered 版 Script Merger 或等作者更新。修补前会自动备份，随时可回滚。
@@ -152,4 +173,6 @@ GET  /api/analysis         POST /api/patch/plan     POST /api/patch/apply
 GET  /api/patch/backups    POST /api/patch/rollback GET  /api/backups
 POST /api/backups/restore  POST /api/install/local  POST /api/install/upload
 GET  /api/nexus/mod?q=     GET  /api/nexus/files?modId=
+POST /api/nxm              GET  /api/nxm/last        GET  /api/nxm/handler
+POST /api/nxm/register     POST /api/nxm/unregister
 ```

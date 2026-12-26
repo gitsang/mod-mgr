@@ -26,6 +26,52 @@
   let uploadFile = null;
   let installingLocal = false;
 
+  // nxm:// 协议
+  let nxm = null;
+  let nxmBusy = false;
+
+  async function loadNxm() {
+    try {
+      nxm = await api.nxmHandler();
+    } catch (e) {
+      nxm = null;
+    }
+  }
+
+  async function registerNxm() {
+    nxmBusy = true;
+    try {
+      const res = await api.nxmRegister();
+      await loadNxm();
+      dispatch('notify', {
+        message: res.prevCommand
+          ? `已注册 nxm://（原处理器已记下，取消注册时会还原）`
+          : '已注册 nxm:// 协议',
+        kind: 'ok'
+      });
+    } catch (e) {
+      dispatch('notify', { message: e.message, kind: 'error' });
+    } finally {
+      nxmBusy = false;
+    }
+  }
+
+  async function unregisterNxm() {
+    nxmBusy = true;
+    try {
+      const res = await api.nxmUnregister();
+      await loadNxm();
+      dispatch('notify', {
+        message: res.restored ? '已取消注册，并还原原处理器' : '已取消注册 nxm://',
+        kind: 'ok'
+      });
+    } catch (e) {
+      dispatch('notify', { message: e.message, kind: 'error' });
+    } finally {
+      nxmBusy = false;
+    }
+  }
+
   async function loadCfg() {
     try {
       cfg = await api.nexusConfig();
@@ -158,7 +204,10 @@
     }
   }
 
-  onMount(loadCfg);
+  onMount(() => {
+    loadCfg();
+    loadNxm();
+  });
 </script>
 
 <div class="panel">
@@ -176,8 +225,52 @@
     {#if cfg.configured}<span class="badge ok">已配置</span>{:else}<span class="badge warn">未配置</span>{/if}
   </div>
   <p class="muted" style="margin-bottom:0">
-    说明：<strong>直接下载</strong>需要 Nexus 会员（API 拿下载直链）；非会员可用「浏览器打开」手动下载，再用下面的「本地压缩包安装」。
+    说明：<strong>直接下载</strong>需要 Nexus 会员（API 拿下载直链）；非会员请用下面的
+    <strong>nxm:// 协议</strong>（在网页点一次 Mod Manager Download），或手动下载后用「本地压缩包安装」。
   </p>
+</div>
+
+<div class="panel">
+  <h2>nxm:// 协议（免费账号下载）</h2>
+  <p class="muted">
+    注册后，在 Nexus 文件页点 <strong>Mod Manager Download</strong>，浏览器会把带签名的短期链接交给 w3modmgr，
+    由它下载、安装并自动绑定 Nexus ID。已装过的同一个 mod 会走「更新」（保留 id / 名称 / 备注，旧版本自动备份）。
+    这是 Nexus 官方给第三方管理器用的通道，不需要会员，也不碰网页内容。
+  </p>
+  {#if nxm}
+    <div class="row">
+      {#if !nxm.supported}
+        <span class="badge warn">当前系统不支持注册</span>
+      {:else if nxm.isOurs}
+        <span class="badge ok">已注册到 w3modmgr</span>
+        <button on:click={unregisterNxm} disabled={nxmBusy}>{nxmBusy ? '处理中…' : '取消注册'}</button>
+      {:else if nxm.registered}
+        <span class="badge warn">已被其它程序占用</span>
+        <button class="primary" on:click={registerNxm} disabled={nxmBusy}>
+          {nxmBusy ? '处理中…' : '改由 w3modmgr 处理'}
+        </button>
+      {:else}
+        <span class="badge off">未注册</span>
+        <button class="primary" on:click={registerNxm} disabled={nxmBusy}>
+          {nxmBusy ? '处理中…' : '注册 nxm:// 协议'}
+        </button>
+      {/if}
+    </div>
+    <p class="muted" style="margin:8px 0 0">
+      当前处理器：<code class="mono">{nxm.command || '（无）'}</code>
+    </p>
+    {#if nxm.prevCommand}
+      <p class="muted" style="margin:4px 0 0">
+        已记下原处理器，取消注册时会还原：<code class="mono">{nxm.prevCommand}</code>
+      </p>
+    {/if}
+    <p class="muted" style="margin:8px 0 0">
+      用法：注册后打开 Nexus 的 mod → Files 标签 → 点 <strong>Mod Manager Download</strong>（浏览器若询问用哪个程序打开，选 w3modmgr）。
+      作者关掉该按钮的文件仍需手动下载后用下面的「本地压缩包安装」。
+    </p>
+  {:else}
+    <p class="muted">读取协议状态失败。</p>
+  {/if}
 </div>
 
 <div class="panel">

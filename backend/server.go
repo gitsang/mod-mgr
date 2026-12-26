@@ -21,6 +21,9 @@ var webFS embed.FS
 type App struct {
 	mu  sync.Mutex
 	cfg *Config
+
+	nxmMu   sync.Mutex
+	nxmLast *NxmEvent
 }
 
 func NewApp(cfg *Config) *App {
@@ -109,6 +112,14 @@ func (a *App) Routes() http.Handler {
 	mux.HandleFunc("/api/nexus/install", a.handleNexusInstall)
 	mux.HandleFunc("/api/install/local", a.handleInstallLocal)
 	mux.HandleFunc("/api/install/upload", a.handleInstallUpload)
+
+	// nxm:// 协议（Mod Manager Download，免费账号也能下）
+	mux.HandleFunc("/api/nxm", a.handleNxm)
+	mux.HandleFunc("/api/nxm/last", a.handleNxmLast)
+	mux.HandleFunc("/api/nxm/handler", a.handleNxmHandler)
+	mux.HandleFunc("/api/nxm/register", a.handleNxmRegister)
+	mux.HandleFunc("/api/nxm/unregister", a.handleNxmUnregister)
+
 	mux.HandleFunc("/api/log", a.handleLog)
 	mux.Handle("/", staticHandler())
 	return mux

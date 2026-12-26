@@ -259,16 +259,7 @@ func nexusDownloadLink(apiKey, domain string, modID, fileID int) (string, error)
 	if st != 200 {
 		return "", nexusErr(st, b)
 	}
-	var raw struct {
-		URI string `json:"URI"`
-	}
-	if err := json.Unmarshal(b, &raw); err != nil {
-		return "", err
-	}
-	if raw.URI == "" {
-		return "", fmt.Errorf("Nexus 未返回下载链接")
-	}
-	return raw.URI, nil
+	return parseDownloadLinkResponse(b)
 }
 
 func sevenZipPath() string {

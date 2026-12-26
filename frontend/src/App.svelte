@@ -43,7 +43,38 @@
 
   const onNotify = (e) => notify(e.detail.message, e.detail.kind);
 
-  onMount(refresh);
+  // 浏览器点 Mod Manager Download 后，安装是异步完成的：轮询最近一次 nxm 事件，
+  // 有新事件就提示并刷新列表。窗口重新获得焦点时也刷新一次。
+  let lastNxmAt = '';
+  let pollTimer;
+
+  async function pollNxm() {
+    try {
+      const res = await api.nxmLast();
+      const ev = res?.event;
+      if (ev && ev.at && ev.at !== lastNxmAt) {
+        const first = lastNxmAt === '';
+        lastNxmAt = ev.at;
+        if (!first) {
+          notify(ev.message, ev.ok ? 'ok' : 'error');
+          await refresh();
+        }
+      }
+    } catch (e) {
+      /* 轮询失败不打扰用户 */
+    }
+  }
+
+  onMount(() => {
+    refresh();
+    pollNxm();
+    pollTimer = setInterval(pollNxm, 3000);
+    window.addEventListener('focus', refresh);
+    return () => {
+      clearInterval(pollTimer);
+      window.removeEventListener('focus', refresh);
+    };
+  });
 </script>
 
 <div class="wrap">

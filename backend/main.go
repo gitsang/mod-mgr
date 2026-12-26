@@ -27,6 +27,7 @@ func main() {
 	port := flag.Int("port", 0, "HTTP 端口（默认读配置，初始 8787）")
 	open := flag.Bool("open", true, "启动后自动打开浏览器")
 	game := flag.String("game", "", "指定游戏目录")
+	nxmURI := flag.String("nxm", "", "处理 nxm:// 链接（浏览器通过协议调用时传入）")
 	flag.Parse()
 
 	cfg := loadConfig()
@@ -36,6 +37,17 @@ func main() {
 	if *game != "" {
 		cfg.GameDir = *game
 	}
+
+	// 被浏览器当作 nxm:// 处理器拉起来时：优先把链接转交给已经在跑的实例，
+	// 否则本实例启动后自己处理。
+	pendingNxm := ""
+	if *nxmURI != "" {
+		if forwardNxm(readRuntimePort(), *nxmURI) || forwardNxm(cfg.Port, *nxmURI) {
+			return
+		}
+		pendingNxm = *nxmURI
+	}
+
 	_ = saveConfig(cfg)
 
 	app := NewApp(cfg)
@@ -56,6 +68,19 @@ func main() {
 		fmt.Println(" 游戏目录: 未设置（打开界面后扫描/选择）")
 	}
 	fmt.Println("==============================================")
+
+	writeRuntime(cfg.Port)
+	defer clearRuntime()
+
+	if pendingNxm != "" {
+		go func() {
+			if waitPort(cfg.Port, 15*time.Second) {
+				forwardNxm(cfg.Port, pendingNxm)
+			} else {
+				fmt.Println("服务未能在 15 秒内启动，无法处理 nxm 链接")
+			}
+		}()
+	}
 
 	if *open {
 		go openBrowser(url)
